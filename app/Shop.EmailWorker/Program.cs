@@ -1,5 +1,6 @@
 using Shop.EmailWorker;
 using Shop.Messaging;
+using StackExchange.Redis;
 
 // Requirement 4: a separate program (its own container) that only sends the order confirmation emails.
 // It can be stopped and started without touching the shop: the messages wait in RabbitMQ.
@@ -14,6 +15,11 @@ builder.Services.AddOptions<SmtpOptions>()
     .ValidateOnStart();
 
 builder.Services.AddSingleton<EmailSender>();
+// Requirement 5: Redis, shared by the 3 workers, remembers which order emails are already sent (no duplicates).
+var redis = builder.Configuration.GetConnectionString("Redis")
+    ?? throw new InvalidOperationException("Set ConnectionStrings:Redis (in Docker: ConnectionStrings__Redis).");
+builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redis));
+builder.Services.AddSingleton<SentEmails>();
 builder.Services.AddHostedService<OrderEmailConsumer>();
 
 builder.Build().Run();
