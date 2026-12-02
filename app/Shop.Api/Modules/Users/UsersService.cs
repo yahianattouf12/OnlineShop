@@ -74,9 +74,20 @@ public class UsersService
         // and promoting it would hand them admin rights with their own password.
         var normalizedEmail = NormalizeEmail(email);
         if (await _db.Users.AnyAsync(u => u.Email == normalizedEmail, ct))
-            return false;
+            // Requirement 5: it may be the admin that another copy created a moment ago (that is fine).
+            return await _db.Users.AnyAsync(u => u.Email == normalizedEmail && u.Role == Roles.Admin, ct);
 
-        await CreateUserAsync(email, password, Roles.Admin, ct);
+        try
+        {
+            await CreateUserAsync(email, password, Roles.Admin, ct);
+        }
+        catch (ConflictException)
+        {
+            // Requirement 5: the 3 copies start together, and all 3 saw "no admin yet". The unique index let only
+            // one of them insert; the others land here. That is fine if the admin now exists (made by another copy).
+            return await _db.Users.AnyAsync(u => u.Role == Roles.Admin, ct);
+        }
+
         return true;
     }
 
