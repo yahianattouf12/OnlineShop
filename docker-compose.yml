@@ -1,12 +1,15 @@
 # Start everything:  docker compose up --build
 # Website:           http://localhost:3000
-# Swagger UI:        http://localhost:8080/swagger
+# Swagger UI:        http://localhost:8080/swagger   (8080 is nginx too: the API itself has no port any more)
 # Secrets come from .env (copy .env.example to .env). .env is never committed.
 services:
   web:
     build: ./web                 # React frontend, served by nginx; nginx forwards /api to the app container
     ports:
       - "3000:80"
+      # Requirement 5: the old API address still works, but now it goes through the load balancer too.
+      - "8080:80"
+    restart: unless-stopped
     depends_on:
       - app
       - soketi                   # Requirement 4: nginx forwards the WebSockets (/app/) to Soketi
@@ -16,8 +19,12 @@ services:
     build:
       context: .                 # the repository root, so the Dockerfile can COPY app/ and proto/
       dockerfile: app/Dockerfile
-    ports:
-      - "8080:8080"
+    # Requirement 5: 3 copies (instances) of the API. nginx (the "web" service) spreads the requests over them.
+    # No "ports": 3 copies cannot all take port 8080 on your PC, and nobody should skip the load balancer.
+    deploy:
+      replicas: 3
+    # A copy that crashes is started again by Docker. "docker stop" (for the demo) is not undone.
+    restart: unless-stopped
     environment:
       ASPNETCORE_ENVIRONMENT: Development  # keeps Swagger UI on for the demo
       # Inside Docker, "localhost" is this container itself. The database is reached by its service name: app-db.
@@ -40,14 +47,19 @@ services:
       Realtime__Secret: ${REALTIME_SECRET:?Set REALTIME_SECRET in .env}
       Realtime__Host: soketi
       Realtime__Port: 6001
+      # Requirement 5: what the 3 copies must share lives in Redis (the login limit counter).
+      ConnectionStrings__Redis: redis:6379,abortConnect=false,connectTimeout=1000,syncTimeout=1000,asyncTimeout=1000
     volumes:
-      - uploads:/app/uploads     # product images survive when the container is removed
+      # Product images survive when the container is removed. Requirement 5: ONE volume for the 3 copies, so an
+      # image uploaded through copy 1 is found by copy 2 and 3 too.
+      - uploads:/app/uploads
     # No depends_on for inventory (or RabbitMQ, or Soketi) on purpose: the app must start and answer clearly even
     # when they are down. Orders still work without RabbitMQ: their events wait in the outbox.
     depends_on:
       app-db:
         condition: service_healthy   # wait until PostgreSQL really accepts connections
-
+      redis:
+        condition: service_healthy
   app-db:
     image: postgres:17
     environment:
@@ -120,6 +132,10 @@ services:
     build:
       context: .                 # the repository root, so the Dockerfile can COPY app/Shop.Messaging too
       dockerfile: app/Shop.EmailWorker/Dockerfile
+    # Requirement 5: 3 workers on the same queue. RabbitMQ gives each message to ONE of them.
+    deploy:
+      replicas: 3
+    restart: unless-stopped
     environment:
       RabbitMq__Host: rabbitmq
       RabbitMq__User: ${RABBITMQ_USER}
@@ -130,8 +146,12 @@ services:
       Smtp__Username: ${SMTP_USERNAME:-}
       Smtp__Password: ${SMTP_PASSWORD:-}
       Smtp__From: ${SMTP_FROM:?Set SMTP_FROM in .env}
+      # Requirement 5: the 3 workers remember here which order emails are already sent (no duplicates).
+      ConnectionStrings__Redis: redis:6379,abortConnect=false,connectTimeout=1000,syncTimeout=1000,asyncTimeout=1000
     depends_on:
       rabbitmq:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   # Requirement 4: a ready-made WebSocket server that speaks the Pusher protocol (we do not write our own).
@@ -144,7 +164,19 @@ services:
       SOKETI_DEFAULT_APP_SECRET: ${REALTIME_SECRET:?Set REALTIME_SECRET in .env}
     ports:
       - "6001:6001"              # only for "npm run dev" (Vite); in Docker the browser goes through nginx
-
+  # Requirement 5: shared memory for the copies: the login limit counter (API) and the "email already sent"
+  # marks (workers). Before, each copy kept such things for itself. (docker-compose.cache.yml also uses it.)
+  redis:
+    image: redis:7.4-alpine
+    # appendonly: the marks are written to disk too, so a Redis restart does not forget them.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
 
 
 
@@ -169,3 +201,4 @@ volumes:
   uploads:
   inventory-db-data:
   rabbitmq-data:
+  redis-data:

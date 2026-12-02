@@ -8,6 +8,7 @@ using Shop.Api.Modules.Products;
 using Shop.Api.Modules.Users;
 using Shop.Api.Integrations.Inventory;
 using Shop.Api.Common.Realtime;
+using Shop.Api.Common.Scaling;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,6 +21,7 @@ builder.Services.AddControllers();
 builder.Services.AddApiDocs();
 builder.Services.AddApiErrorHandling();
 builder.Services.AddJwtAuth(builder.Configuration);
+builder.Services.AddScaling(builder.Configuration); // Requirement 5: 3 copies behind nginx (real client IP, Redis)
 builder.Services.AddLoginRateLimiting();
 builder.Services.AddInventoryClient(builder.Configuration);
 builder.Services.AddRealtime(builder.Configuration); // Requirement 4: live updates through Soketi
@@ -33,6 +35,9 @@ builder.Services.AddUsersModule(builder.Configuration);
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
+
+// Requirement 5: first of all, so everything after it sees the user's real IP, and every answer says which copy made it.
+app.UseScaling();
 
 // Before everything else, so even error responses get the security headers.
 app.UseSecurityHeaders();
