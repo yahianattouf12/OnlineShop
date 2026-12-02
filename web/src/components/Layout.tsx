@@ -79,6 +79,11 @@ function NavItems() {
           Queue checks
         </NavLink>
       )}
+      {isAdmin && (
+        <NavLink to="/scaling-checks" className={linkClass}>
+          Scaling checks
+        </NavLink>
+      )}
     </nav>
   );
 }
@@ -168,7 +173,7 @@ function Footer() {
       <div className="footer-inner">
         <div className="stack gap-sm">
           <div className="footer-wordmark">OnlineShop.</div>
-          <p className="body-sm faint">Internet Applications course project · Requirement 1: API design and security · Requirement 2: an inventory service over gRPC · Requirement 3: performance and caching · Requirement 4: queues and live updates.</p>
+          <p className="body-sm faint">Internet Applications course project · Requirement 1: API design and security · Requirement 2: an inventory service over gRPC · Requirement 3: performance and caching · Requirement 4: queues and live updates · Requirement 5: scaling and load distribution.</p>
         </div>
         <div className="footer-links">
           <Link to="/products">Shop</Link>

@@ -1403,8 +1403,8 @@ p {
   font-size: 14px;
 }
 
-/* The admin's bar: ten links (four checks pages). Tighter links, and the email moves to the menu panel;
-   below 1380px the admin gets the menu button (like everyone below 1100px). */
+/* The admin's bar: eleven links (five checks pages). Tighter links, and the email moves to the menu panel;
+   below 1520px the admin gets the menu button (like everyone below 1100px). */
 @media (min-width: 1101px) {
   .nav-crowded .nav-link {
     padding: 0 var(--space-sm);
@@ -1415,7 +1415,7 @@ p {
   }
 }
 
-@media (min-width: 1101px) and (max-width: 1379px) {
+@media (min-width: 1101px) and (max-width: 1519px) {
   .nav-crowded .nav .nav-menu-button {
     display: inline-flex;
   }
