@@ -140,7 +140,7 @@ services:
       RabbitMq__Host: rabbitmq
       RabbitMq__User: ${RABBITMQ_USER}
       RabbitMq__Password: ${RABBITMQ_PASSWORD}
-      # The external mail service (Mailtrap, Gmail, ...): only in .env, never in the code.
+      # The mail server: the Mailpit container below (default), or a real one (Gmail, ...) in .env, never in the code.
       Smtp__Host: ${SMTP_HOST:?Set SMTP_HOST in .env}
       Smtp__Port: ${SMTP_PORT:-587}
       Smtp__Username: ${SMTP_USERNAME:-}
@@ -153,6 +153,19 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  # A test mail server on our own PC (it replaced Mailtrap, whose free plan has a monthly email limit).
+  # It accepts every email and keeps it; nothing is sent to the real address. See them at http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    environment:
+      # Accept any user name and password over plain SMTP: it is only reachable inside our Docker network.
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+    ports:
+      - "127.0.0.1:8025:8025"    # the web page with the received emails (only from this PC)
 
   # Requirement 4: a ready-made WebSocket server that speaks the Pusher protocol (we do not write our own).
   # The API tells it what to send (HTTP), the browsers listen to it (WebSocket, through nginx on port 3000).

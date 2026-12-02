@@ -218,7 +218,7 @@ const CHECKS: Check[] = [
       return {
         pass: sent.ok,
         summary: sent.ok
-          ? `The order answered 201 in ${ms(order.ms)}. The worker sent the email ${seconds(took)} later, while nobody waited for it. It is in Mailtrap, to ${email}.`
+          ? `The order answered 201 in ${ms(order.ms)}. The worker sent the email ${seconds(took)} later, while nobody waited for it. It is in Mailpit (http://localhost:8025), to ${email}.`
           : 'The worker did not ack within a minute. Look at: docker compose logs email-worker',
         steps: ctx.log,
         body: { orderId: order.id, orderAnsweredMs: Math.round(order.ms), emailsSentBefore: emailQueue(before).acked, emailsSentAfter: emailQueue(sent.status).acked },
@@ -252,7 +252,7 @@ const CHECKS: Check[] = [
       return {
         pass: drained.ok,
         summary: drained.ok
-          ? `While the worker was stopped, ${ready} messages waited in the queue. When it started, it took them all and sent the emails (Mailtrap, to ${email}). None was lost.`
+          ? `While the worker was stopped, ${ready} messages waited in the queue. When it started, it took them all and sent the emails (Mailpit, to ${email}). None was lost.`
           : 'The queue did not empty within 3 minutes. Did you start the worker? docker compose start email-worker',
         steps: ctx.log,
         body: { waitingWhileStopped: ready, afterStart: emailQueue(drained.status) },
@@ -703,7 +703,7 @@ export function QueueChecksPage() {
       <StatusCard status={status} error={statusError} live={live} heard={heard} />
 
       <p className="caption muted" style={{ marginBottom: 'var(--space-lg)' }}>
-        The orders are placed by temporary customers this page creates; their emails arrive in the Mailtrap inbox. “Run all” runs the checks that
+        The orders are placed by temporary customers this page creates; their emails arrive in Mailpit (http://localhost:8025). “Run all” runs the checks that
         need nothing by hand (1, 3, 6, 7 and 8). The others start with a command in a terminal (shown on the check). The same proofs as scripts:
         <span className="mono"> node api-tests/r4/proof-worker.mjs</span> and <span className="mono">node api-tests/r4/proof-realtime.mjs</span>.
       </p>

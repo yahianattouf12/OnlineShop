@@ -3,7 +3,7 @@
 //   node api-tests/r4/proof-worker.mjs        (from the project folder, with the whole Docker stack running)
 //
 // It stops and starts the email-worker container itself, reads the queue from the RabbitMQ management API,
-// and reads the worker's log to see which emails were sent. Then look in your mail inbox (Mailtrap).
+// and reads the worker's log to see which emails were sent. Then look in your mail inbox (Mailpit: http://localhost:8025).
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
@@ -90,4 +90,4 @@ if (sent.length !== ORDERS) {
   process.exit(1);
 }
 console.log(`\nPROOF OK: the worker was stopped, ${ORDERS} orders were placed, and after the restart all ${ORDERS} emails were sent.`);
-console.log(`Check the inbox (Mailtrap): ${ORDERS} emails to ${email}.`);
+console.log(`Check the inbox (Mailpit, http://localhost:8025): ${ORDERS} emails to ${email}.`);
