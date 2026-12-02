@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using Shop.Api.Common;
 using Shop.Api.Common.Auth;
 using Shop.Api.Common.Security;
@@ -32,7 +31,7 @@ public class AuthController : ControllerBase
 
     /// <summary>Returns a JWT. Send it as "Authorization: Bearer {token}".</summary>
     [HttpPost("login")]
-    [EnableRateLimiting(RateLimitingSetup.LoginPolicy)]
+    [ServiceFilter<LoginRateLimitFilter>] // 5 tries per minute per IP, counted in Redis (shared by the 3 copies)
     public Task<LoginResponse> Login(LoginRequest request, CancellationToken ct) =>
         _usersService.LoginAsync(request, ct);
 

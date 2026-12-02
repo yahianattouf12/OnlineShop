@@ -59,9 +59,6 @@ app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Limits login attempts (see RateLimitingSetup); runs per endpoint, so after routing and auth.
-app.UseRateLimiter();
-
 app.MapControllers();
 
 app.Run();
