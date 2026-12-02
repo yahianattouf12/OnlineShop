@@ -12,6 +12,7 @@ and next scaling and monitoring.
 | 2. Inter-service communication | A separate inventory service (Node.js, gRPC) with its own database; stock reserved before an order is saved | `api-tests/r1-r2/race-last-unit.mjs`, page **Inventory checks** |
 | 3. Performance and caching | Indexes and paging fixes, Redis cache for products, ETag, a read replica | `docs/r3-report.md`, `docs/r3-results/`, `api-tests/r3/`, page **Performance checks** |
 | 4. Asynchronous queues and real time | Outbox + RabbitMQ, a separate email worker (ack, retries, DLQ), live updates through Soketi (WebSocket) | `docs/r4-report.md`, `api-tests/r4/`, page **Queue checks** |
+| 5. Scaling and load distribution | The API as 3 copies behind nginx (round robin), 3 email workers, Redis for what the copies share; 4 hidden problems found and fixed | `docs/r5-report.md`, `api-tests/r5/`, page **Scaling checks** |
 
 ## Tech stack
 
@@ -21,7 +22,7 @@ and next scaling and monitoring.
 | Website | React + TypeScript (Vite), served by nginx |
 | Database | PostgreSQL 17 in Docker |
 | Inventory service (Requirement 2) | Node.js + gRPC (Sequelize), with its own PostgreSQL |
-| Cache (Requirement 3) | Redis (optional: `docker-compose.cache.yml`) |
+| Shared state (Requirement 5) and cache (Requirement 3) | Redis (the cache part is optional: `docker-compose.cache.yml`) |
 | Message broker (Requirement 4) | RabbitMQ 4.1 with the management UI |
 | Email worker (Requirement 4) | .NET worker service, MailKit (SMTP, e.g. Mailtrap) |
 | Live updates (Requirement 4) | Soketi (Pusher protocol over WebSocket) + pusher-js |
@@ -47,7 +48,7 @@ inventory/                 inventory service (Requirement 2)
 proto/                     gRPC contract shared by both services (Requirement 2)
 api-tests/                 ready API requests and proof scripts, one folder per requirement (see api-tests/README.md)
 deploy/                    config files mounted into containers (PostgreSQL replica, RabbitMQ)
-docs/                      reports with measured results (r3, r4) and the raw load-test results (r3-results/)
+docs/                      reports with measured results (r3, r4, r5) and the raw load-test results (r3-results/)
 seed/                      demo catalog: products.json, images/, seed.mjs, and the Requirement 3 data scripts
 docker-compose.yml         everything; docker-compose.cache.yml and docker-compose.replica.yml add Requirement 3 parts
 ```
@@ -67,8 +68,10 @@ docker compose up --build
 - Website: http://localhost:3000
 - Swagger UI: http://localhost:8080/swagger
 - RabbitMQ management UI: http://localhost:15672 (the `RABBITMQ_USER` / `RABBITMQ_PASSWORD` from `.env`)
-- Containers: `web` (nginx: the website, and it forwards `/api/` to the API and `/app/` to Soketi), `app` (the API) + `app-db`,
-  `inventory` (Node.js, gRPC) + `inventory-db`, `rabbitmq`, `email-worker`, `soketi`
+- Containers: `web` (nginx: the website, the load balancer for `/api/`, and `/app/` to Soketi), `app` as **3 copies** + `app-db`,
+  `inventory` + `inventory-db`, `rabbitmq`, `email-worker` as **3 workers**, `redis`, `soketi`, `mailpit`
+- Port 8080 is nginx too (so old scripts and Swagger keep working); the API itself has no port of its own
+- Emails (order confirmations) go to Mailpit, a test mail server: see them at http://localhost:8025
 - The app never reads the inventory database: it only talks to the inventory service over gRPC (contract: `proto/inventory.proto`)
 - Tables are created automatically on startup, and the admin account comes from `ADMIN_EMAIL` / `ADMIN_PASSWORD`
 - Product images are kept in the `uploads` volume, so they survive restarts
