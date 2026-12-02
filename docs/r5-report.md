@@ -14,6 +14,7 @@ docker compose up -d --build                    # 3 copies of the API, 3 workers
 docker compose --profile seed run --rm seed     # the demo catalog (once; the second proof needs products)
 node api-tests/r5/proof-balance.mjs             # proof 1 and 2: 500 requests, then stop a copy
 node api-tests/r5/proof-hidden-problems.mjs     # proof 3: the hidden problems, after the fix
+node api-tests/r5/proof-migrations.mjs          # proof 4: 3 copies migrating one database (its own test database)
 ```
 
 Or in the browser: log in as the admin and open **Scaling checks** (`/scaling-checks`). Commands for the demos by
@@ -131,10 +132,59 @@ by *every* copy when it should be done once.
 | 3 | The brute-force limit (5 logins per minute per IP) allowed **15** | The counter was in each copy's memory (ASP.NET rate limiter), and round robin spreads the tries | The counter is in Redis: `INCR` + `EXPIRE NX` (`RateLimitingSetup.cs`). Also `UseForwardedHeaders`, so the copies see the user's IP and not nginx's | 7 wrong logins: 7 x `401` | the 6th try of the minute on any copy: `429` |
 | 4 | On an empty database, **2 of the 3 copies crashed** at start | All 3 saw "no admin yet" and inserted it; the unique index let one in, the other two threw `ConflictException` | A unique-index conflict is fine if the admin now exists (`UsersService.EnsureAdminAsync`) | `r5fresh-app-2/3: Exited` | all 3 `Up` |
 | 5 | When a copy was stopped, some requests **hung for 60 s** | nginx's default connect timeout to an address that does not answer | 2 s timeout, next copy, DNS every 5 s, GET retry (part 3) | slowest request 60 491 ms | slowest 2 010 ms |
+| 6 | On a database with **2 missing migrations**, one copy **crashed at start** (`42P07: relation "OutboxMessages" already exists`) | Every copy applies the missing migrations at start. EF Core's lock for PostgreSQL lasts one transaction, and each migration is its own transaction: between two migrations another copy can read an out-of-date list and run the same one | One PostgreSQL **advisory lock** around the whole check-and-migrate (`DatabaseMigrator.cs`) | `app-2: 1 restart` | 8 rounds: 0 restarts, one copy applies, the others wait |
 
 Checked and already fine: product images (one shared `uploads` volume), the product cache (Redis, never memory),
-JWT (stateless, one shared key), live updates (Soketi), database migrations (EF Core takes a lock, so only one copy
-applies them while the others wait).
+JWT (stateless, one shared key), live updates (Soketi).
+
+### Problem 6 in detail: three copies migrating the database at once
+
+When a copy starts, `DatabaseMigrator` (one per module: users, products, orders, notifications) asks the database
+which migrations are missing and applies them, before the copy accepts requests. It found this problem on a real
+start: the database was from before Requirement 4, so 2 orders migrations were missing (the Requirement 3 index and
+the Requirement 4 outbox). The lines of the two copies, in time order:
+
+```
+app-2  | Applying 2 migration(s) for OrdersDbContext: 20261117222534_AddOrdersCreatedAtIdIndex, 20261124195117_AddOrdersOutbox
+app-2  | Applying migration '20261117222534_AddOrdersCreatedAtIdIndex'.
+app-1  | Applying migration '20261124195117_AddOrdersOutbox'.          <- app-1 came in between app-2's two migrations
+app-2  | Applying migration '20261124195117_AddOrdersOutbox'.
+app-2  | Unhandled exception. Npgsql.PostgresException (0x80004005): 42P07: relation "OutboxMessages" already exists
+         (docker inspect: onlineshop-app-2 RestartCount=1; Docker started it again, the second time nothing was missing)
+```
+
+- **Why EF Core's own lock did not stop it:** for PostgreSQL it is `LOCK TABLE "__EFMigrationsHistory" IN ACCESS
+  EXCLUSIVE MODE`, and such a lock ends with its transaction. Every migration is its own transaction, so between
+  app-2's two migrations the lock was free for a few milliseconds. app-1 read the list of missing migrations at that
+  moment ("the outbox is missing") and created the table first; app-2 then ran the same `CREATE TABLE` and crashed.
+- **It is rare:** the window is a few milliseconds, and it needs at least 2 missing migrations. It happened on a cold
+  first start; 14 test rounds without the fix did not hit it. That is what makes it a hidden problem: it shows up on
+  a deploy, not in a test.
+- **The fix:** `pg_advisory_lock(5150001)`, a PostgreSQL lock on a number that one **connection** holds until it lets
+  go, around the whole "which are missing? apply them" step. One copy applies everything; the others wait, then ask
+  again and find nothing left to do. If the copy holding the lock dies, PostgreSQL closes its connection and drops the
+  lock: nobody waits forever. A normal restart with nothing missing does not take the lock at all.
+- **Same idea as the other fixes:** let the shared service decide who does the work once (the outbox:
+  `SKIP LOCKED`; the emails: Redis `SET NX`; the admin: the unique index; the migrations: an advisory lock).
+- Another way would be a separate one-time "migrate" container that runs before the 3 copies; that changes more
+  files for the same result.
+
+Proof (`node api-tests/r5/proof-migrations.mjs`, a separate test project with its own database, removed at the end):
+
+```
+1. EMPTY database, 3 copies started together (3 rounds)
+   round 1   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-2   waited, then nothing left: app-1
+   ...
+2. OUTDATED database (2 orders migrations missing), 3 copies started together (5 rounds)
+   round 1   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-2   waited, then nothing left: app-1
+   ...
+PROOF OK: in every round the 3 copies started without a crash; one applied the migrations, the others waited.
+```
+
+In every round exactly one copy applied the migrations. A copy listed under "waited" started while the first was still
+migrating; a copy that started after it finished found nothing missing and did not need the lock.
 
 ### Proof 3 (`node api-tests/r5/proof-hidden-problems.mjs`)
 
@@ -172,5 +222,7 @@ counter is shared, which is the point.)
   scales.
 - On an empty database the start-up log shows `fail:` lines. They are expected: EF Core looks for its migration
   history table before it exists, and one or two copies log the `23505` duplicate admin that is now handled.
+- Run the proofs from **PowerShell**. From Git Bash, `docker compose build` refused with "additional privileges
+  requested" (the builder misreads the Git Bash environment); the same command works from PowerShell.
 - Redis is now needed by the API and the workers. If Redis is down, the shop keeps working: logins are not limited,
   emails are sent without the duplicate check (both are logged as warnings).

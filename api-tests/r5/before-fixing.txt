@@ -81,3 +81,24 @@ app-2  |           SqlState: 23505
 app-3  |           SqlState: 23505
 app-2  | Unhandled exception. Shop.Api.Common.Errors.ConflictException: This email is already registered.
 app-3  | Unhandled exception. Shop.Api.Common.Errors.ConflictException: This email is already registered.
+
+
+-----------------------------------------------------------------------------------------------------
+
+(problem 6, found on a real start of the 3 copies: the database was from before Requirement 4, 2 orders migrations missing)
+
+λ: [OnlineShop] >> docker compose logs app | Select-String "Applying|42P07|Unhandled"
+
+app-2  |       Applying 2 migration(s) for OrdersDbContext: 20261117222534_AddOrdersCreatedAtIdIndex, 20261124195117_AddOrdersOutbox
+app-2  |       Applying migration '20261117222534_AddOrdersCreatedAtIdIndex'.
+app-2  |       Applying migration '20261124195117_AddOrdersOutbox'.
+app-2  |       Npgsql.PostgresException (0x80004005): 42P07: relation "OutboxMessages" already exists
+app-2  | Unhandled exception. Npgsql.PostgresException (0x80004005): 42P07: relation "OutboxMessages" already exists
+app-1  |       Applying 2 migration(s) for OrdersDbContext: 20261117222534_AddOrdersCreatedAtIdIndex, 20261124195117_AddOrdersOutbox
+app-1  |       Applying migration '20261124195117_AddOrdersOutbox'.
+
+λ: [OnlineShop] >> docker inspect -f "{{.Name}} restarts={{.RestartCount}}" onlineshop-app-1 onlineshop-app-2 onlineshop-app-3
+
+/onlineshop-app-1 restarts=0
+/onlineshop-app-2 restarts=1
+/onlineshop-app-3 restarts=0

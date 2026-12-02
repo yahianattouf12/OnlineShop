@@ -42,3 +42,9 @@ docker compose -p r5fresh logs app | Select-String "23505|Unhandled"   # the rac
 docker compose -p r5fresh down -v            # removes the test project and ITS volumes only
 docker rmi r5fresh-app                       # removes the extra name (not the image)
 docker compose up -d                         # your stack again
+
+# 9. Problem 6: the 3 copies migrate ONE database at the same moment (a separate test project "r5mig" with its own
+#    database; your stack can keep running). Empty database 3 times, then a database with 2 migrations missing.
+#    Each round: which copy applied the migrations, which waited for the lock, and the restarts (must be 0).
+node api-tests/r5/proof-migrations.mjs
+docker compose logs app | Select-String "migration"     # your own stack: who applied, who found nothing left

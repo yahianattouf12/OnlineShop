@@ -99,3 +99,33 @@ OK  3. the 3 copies share one login counter
 PROOF OK
 
 Logins from this PC are now blocked for up to a minute (that was the point of part 3).
+
+
+-----------------------------------------------------------------------------------------------------
+
+(problem 6, after the advisory lock in DatabaseMigrator.cs)
+
+λ: [OnlineShop] >> node api-tests/r5/proof-migrations.mjs
+﻿Building the test image (uses the Docker cache)...
+
+1. EMPTY database, 3 copies started together (3 rounds)
+   round 1   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-2   waited, then nothing left: app-1
+   round 2   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-3   waited, then nothing left: app-2
+   round 3   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-3   waited, then nothing left: app-2
+
+2. OUTDATED database (2 orders migrations missing), 3 copies started together (5 rounds)
+   round 1   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-2   waited, then nothing left: app-1
+   round 2   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-2   waited, then nothing left: app-1
+   round 3   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-1   waited, then nothing left: app-3
+   round 4   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-3   waited, then nothing left: app-2
+   round 5   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-3   waited, then nothing left: -
+
+PROOF OK: in every round the 3 copies started without a crash; one applied the migrations, the others waited.
