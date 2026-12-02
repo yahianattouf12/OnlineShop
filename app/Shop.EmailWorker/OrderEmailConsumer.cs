@@ -22,12 +22,15 @@ public class OrderEmailConsumer : BackgroundService
 
     private readonly RabbitMqOptions _rabbit;
     private readonly EmailSender _emails;
+    private readonly SentEmails _sentEmails;
     private readonly ILogger<OrderEmailConsumer> _logger;
 
-    public OrderEmailConsumer(IOptions<RabbitMqOptions> rabbit, EmailSender emails, ILogger<OrderEmailConsumer> logger)
+    public OrderEmailConsumer(IOptions<RabbitMqOptions> rabbit, EmailSender emails, SentEmails sentEmails,
+        ILogger<OrderEmailConsumer> logger)
     {
         _rabbit = rabbit.Value;
         _emails = emails;
+        _sentEmails = sentEmails;
         _logger = logger;
     }
 
@@ -80,11 +83,27 @@ public class OrderEmailConsumer : BackgroundService
             return;
         }
 
+        // Requirement 5: 3 workers, "at least once" delivery: make sure each order gets ONE confirmation email.
+        switch (await _sentEmails.TryClaimAsync(order.OrderId))
+        {
+            case SentEmails.Claim.AlreadySent:
+                _logger.LogInformation("Email for order {OrderId} was already sent; duplicate message skipped", order.OrderId);
+                await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None);
+                return;
+            case SentEmails.Claim.OtherWorker:
+                // Another worker is sending it right now. Wait a moment, then put it back in the queue: if that worker
+                // finishes, this copy is skipped next time; if it died, its mark expires and this one is sent.
+                await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
+                await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, CancellationToken.None);
+                return;
+        }
+
         for (var attempt = 1; ; attempt++)
         {
             try
             {
                 await _emails.SendOrderConfirmationAsync(order, stoppingToken);
+                await _sentEmails.MarkSentAsync(order.OrderId); // before the ack: a redelivery after this is skipped
 
                 // Only now: "done, delete it". CancellationToken.None: the email is out, so the ack must go too.
                 await channel.BasicAckAsync(delivery.DeliveryTag, multiple: false, CancellationToken.None);
@@ -98,11 +117,15 @@ public class OrderEmailConsumer : BackgroundService
                 {
                     _logger.LogError(e, "Email for order {OrderId} failed {Attempts} times; moving it to the DLQ",
                         order.OrderId, attempt);
+                    await _sentEmails.ReleaseAsync(order.OrderId); // if it is moved back from the DLQ, it may be sent
                     await channel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: false, CancellationToken.None);
                     return;
                 }
 
-                var delay = RetryDelays[attempt - 1];
+                // Requirement 5: 3 workers can fail at the same moment (the mail service allows only so many emails per
+                // second). With the same delays they would all try again at the same moment and fail again.
+                // A random extra wait (jitter, up to 1 s per attempt) spreads the retries out.
+                var delay = RetryDelays[attempt - 1] + TimeSpan.FromMilliseconds(Random.Shared.Next(0, 1000 * attempt));
                 _logger.LogWarning("Email for order {OrderId} failed (attempt {Attempt}: {Error}); trying again in {Delay}",
                     order.OrderId, attempt, e.Message, delay);
                 // If the worker is stopped during this wait, the message is not acked, so it goes back to the queue.
