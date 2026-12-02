@@ -1,0 +1,83 @@
+λ: [OnlineShop] >> node api-tests/r5/proof-balance.mjs
+
+
+Copies of the API: onlineshop-app-1 (31ed5d23c793), onlineshop-app-2 (85ac0dd9ac93), onlineshop-app-3 (d01264a55bb5)
+
+1. 500 requests through nginx (10 at a time)
+   copy                    total      1-100 101-200 201-300 301-400 401-500
+   onlineshop-app-1          167         34      33      33      34      33
+   onlineshop-app-2          166         32      34      33      34      33
+   onlineshop-app-3          167         34      33      34      32      34
+   failed: 0, time: 653 ms
+
+2. 500 requests again, and one copy is stopped after 150 of them
+   ... request 150: docker stop onlineshop-app-2
+   copy                    total      1-100 101-200 201-300 301-400 401-500
+   onlineshop-app-1          225         33      43      49      50      50
+   onlineshop-app-2           50         33      17       0       0       0
+   onlineshop-app-3          225         34      40      51      50      50
+   failed: 0, slowest request: 60491 ms (with the fix in web/nginx.conf: 2 s at most)
+
+3. docker start onlineshop-app-2: how long until nginx sends it requests again?
+   onlineshop-app-2 answered again after 7.9 s
+
+PROOF FAILED: a request waited 60 s while a copy was stopped (the user notices).
+
+
+-----------------------------------------------------------------------------------------------------
+
+
+λ: [OnlineShop] >> node api-tests/r5/proof-hidden-problems.mjs
+
+
+1. 10 orders at the same moment (3 copies of the API publish the outbox, 3 workers send)
+   messages put into the queue: 30 (orders: 10)
+   (the emails per worker are counted from part ه on; for now: look in Mailtrap or "docker compose logs email-worker")
+
+2. The same order.created a second time (as after a crash)
+   not built yet (part ه): skipped
+
+3. Wrong logins (the 2 logins above count too: 5 per minute per address, on all copies together)
+   1: 401 (85ac0dd9ac93)
+   2: 401 (31ed5d23c793)
+   3: 401 (d01264a55bb5)
+   4: 401 (85ac0dd9ac93)
+   5: 401 (31ed5d23c793)
+   6: 401 (d01264a55bb5)
+   7: 401 (85ac0dd9ac93)
+
+BAD 1. duplicates or missing emails
+BAD 2. the duplicate was not skipped
+BAD 3. the login counter is not shared
+PROOF FAILED
+
+
+-----------------------------------------------------------------------------------------------------
+
+
+λ: [OnlineShop] >> docker compose -p r5fresh ps -a app
+
+
+NAME            IMAGE         COMMAND                 SERVICE   CREATED          STATUS          PORTS
+r5fresh-app-1   r5fresh-app   "dotnet Shop.Api.dll"   app       47 seconds ago   Up 40 seconds   8080/tcp
+r5fresh-app-2   r5fresh-app   "dotnet Shop.Api.dll"   app       47 seconds ago   Up 38 seconds   8080/tcp
+r5fresh-app-3   r5fresh-app   "dotnet Shop.Api.dll"   app       47 seconds ago   Up 38 seconds   8080/tcp
+
+
+λ: [OnlineShop] >> docker compose -p r5fresh logs app | Select-String "23505|Unhandled"
+
+
+app-2  |        ---> Npgsql.PostgresException (0x80004005): 23505: duplicate key value violates unique constraint 
+"IX_Users_Email"
+app-3  |        ---> Npgsql.PostgresException (0x80004005): 23505: duplicate key value violates unique constraint 
+"IX_Users_Email"
+app-2  |           SqlState: 23505
+app-3  |           SqlState: 23505
+app-2  |        ---> Npgsql.PostgresException (0x80004005): 23505: duplicate key value violates unique constraint 
+"IX_Users_Email"
+app-3  |        ---> Npgsql.PostgresException (0x80004005): 23505: duplicate key value violates unique constraint 
+"IX_Users_Email"
+app-2  |           SqlState: 23505
+app-3  |           SqlState: 23505
+app-2  | Unhandled exception. Shop.Api.Common.Errors.ConflictException: This email is already registered.
+app-3  | Unhandled exception. Shop.Api.Common.Errors.ConflictException: This email is already registered.

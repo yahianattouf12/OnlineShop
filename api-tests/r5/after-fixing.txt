@@ -1,0 +1,101 @@
+λ: [OnlineShop] >> node api-tests/r5/proof-balance.mjs
+Copies of the API: onlineshop-app-1 (1d472af80533), onlineshop-app-2 (767e6fdefb46), onlineshop-app-3 (7d160e7b5055)
+
+1. 500 requests through nginx (10 at a time)
+   copy                    total      1-100 101-200 201-300 301-400 401-500
+   onlineshop-app-1          167         33      34      33      33      34
+   onlineshop-app-2          166         33      33      33      34      33
+   onlineshop-app-3          167         34      33      34      33      33
+   failed: 0, time: 591 ms
+
+2. 500 requests again, and one copy is stopped after 150 of them
+   ... request 150: docker stop onlineshop-app-2
+   copy                    total      1-100 101-200 201-300 301-400 401-500
+   onlineshop-app-1          225         33      43      49      50      50
+   onlineshop-app-2           50         34      16       0       0       0
+   onlineshop-app-3          225         33      41      51      50      50
+   failed: 0, slowest request: 2011 ms (with the fix in web/nginx.conf: 2 s at most)
+
+3. docker start onlineshop-app-2: how long until nginx sends it requests again?
+   onlineshop-app-2 answered again after 10.4 s
+
+PROOF OK: the requests were spread over the 3 copies, stopping one lost no request and made nobody wait, and it came back.
+
+-----------------------------------------------------------------------------------------------------
+
+λ: [OnlineShop] >> node api-tests/r5/proof-hidden-problems.mjs
+1. 10 orders at the same moment (3 copies of the API publish the outbox, 3 workers send)
+   messages put into the queue: 10 (orders: 10)
+   (the emails per worker are counted from part ه on; for now: look in Mailtrap or "docker compose logs email-worker")
+
+2. The same order.created a second time (as after a crash)
+   not built yet (part ه): skipped
+
+3. Wrong logins (the 2 logins above count too: 5 per minute per address, on all copies together)
+   1: 401 (ab84aa1a32a6)
+   2: 401 (b8a73f1e7777)
+   3: 401 (f96f0bb217f1)
+   4: 401 (ab84aa1a32a6)
+   5: 401 (b8a73f1e7777)
+   6: 401 (f96f0bb217f1)
+   7: 401 (ab84aa1a32a6)
+
+OK  1. one message and one email per order
+BAD 2. the duplicate was not skipped
+BAD 3. the login counter is not shared
+PROOF FAILED
+
+-----------------------------------------------------------------------------------------------------
+
+
+λ: [OnlineShop] >> node api-tests/r5/proof-hidden-problems.mjs
+1. 10 orders at the same moment (3 copies of the API publish the outbox, 3 workers send)
+   (timed out waiting for: 10 emails)
+   messages put into the queue: 10 (orders: 10)
+   emails sent: 0, by 0 workers: 
+
+2. The same order.created a second time (as after a crash)
+   (timed out waiting for: the duplicate to be skipped)
+   duplicates skipped: +0, emails sent: +0
+
+3. Wrong logins (the 2 logins above count too: 5 per minute per address, on all copies together)
+   1: 401 (d8b6603c263b)
+   2: 401 (b6dcdcccd511)
+   3: 401 (575a94ffd5bc)
+   4: 401 (d8b6603c263b)
+   5: 401 (b6dcdcccd511)
+   6: 401 (575a94ffd5bc)
+   7: 401 (d8b6603c263b)
+
+BAD 1. duplicates or missing emails
+BAD 2. the duplicate was not skipped
+BAD 3. the login counter is not shared
+PROOF FAILED
+-----------------------------------------------------------------------------------------------------
+
+(part F, step F4: after the login counter moved to Redis. Mailtrap's free plan answered '5.7.0 The email limit is reached',
+ so for this run the 3 workers sent to a local Mailpit container instead; the code was not changed for it.)
+
+λ: [OnlineShop] >> node api-tests/r5/proof-hidden-problems.mjs
+1. 10 orders at the same moment (3 copies of the API publish the outbox, 3 workers send)
+   messages put into the queue: 10 (orders: 10)
+   emails sent: 10, by 3 workers: 38adaa213dbc: 4, eb7da9c65ea4: 4, c517338ef190: 2
+
+2. The same order.created a second time (as after a crash)
+   duplicates skipped: +1, emails sent: +0
+
+3. Wrong logins (the 2 logins above count too: 5 per minute per address, on all copies together)
+   1: 401 (23a433d47e00)
+   2: 401 (9edc4aa2d304)
+   3: 401 (92519e6a2b4a)
+   4: 429 (23a433d47e00)
+   5: 429 (9edc4aa2d304)
+   6: 429 (92519e6a2b4a)
+   7: 429 (23a433d47e00)
+
+OK  1. one message and one email per order
+OK  2. the duplicate was skipped
+OK  3. the 3 copies share one login counter
+PROOF OK
+
+Logins from this PC are now blocked for up to a minute (that was the point of part 3).
