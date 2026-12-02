@@ -71,13 +71,22 @@ public class OutboxPublisher : BackgroundService
             .Options;
         await using var db = new OrdersDbContext(options);
 
+        // Requirement 5: the API runs as 3 copies, and each copy runs this publisher. Without a lock, all 3 read the
+        // same new rows in the same second and each publishes them: 2 or 3 emails for one order.
+        // FOR UPDATE locks the rows we take until the transaction ends; SKIP LOCKED makes the other copies skip
+        // those rows (no waiting) and take the next ones. So every message is taken by exactly one copy.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var messages = await db.OutboxMessages
-            .Where(m => m.PublishedAt == null)
-            .OrderBy(m => m.CreatedAt)
-            .Take(BatchSize)
+            .FromSql($"""
+                SELECT * FROM orders."OutboxMessages"
+                WHERE "PublishedAt" IS NULL
+                ORDER BY "CreatedAt"
+                LIMIT {BatchSize}
+                FOR UPDATE SKIP LOCKED
+                """)
             .ToListAsync(ct);
         if (messages.Count == 0)
-            return 0;
+            return 0; // nothing to do; the transaction is rolled back when it is disposed
 
         var channel = await GetChannelAsync(ct);
         foreach (var message in messages)
@@ -95,13 +104,15 @@ public class OutboxPublisher : BackgroundService
             await channel.BasicPublishAsync(Topology.Exchange, message.Type, mandatory: true, properties,
                 Encoding.UTF8.GetBytes(message.Payload), ct);
 
-            // Saved after every message. If the API crashes between the publish and this line, the message is
-            // sent again next time: "at least once". The worker must therefore cope with a duplicate.
+            // Saved after every message (inside the transaction). If the API crashes before the commit, the rows are
+            // unlocked and sent again next time: "at least once". The worker must therefore cope with a duplicate.
             message.PublishedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
             _logger.LogInformation("Published {Type} {MessageId} to RabbitMQ", message.Type, message.Id);
         }
 
+        // Only now the other copies can see these rows again (already marked as published).
+        await transaction.CommitAsync(ct);
         return messages.Count;
     }
 
