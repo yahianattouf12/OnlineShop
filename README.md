@@ -12,7 +12,7 @@ and next scaling and monitoring.
 | 2. Inter-service communication | A separate inventory service (Node.js, gRPC) with its own database; stock reserved before an order is saved | `api-tests/r1-r2/race-last-unit.mjs`, page **Inventory checks** |
 | 3. Performance and caching | Indexes and paging fixes, Redis cache for products, ETag, a read replica | `docs/r3-report.md`, `docs/r3-results/`, `api-tests/r3/`, page **Performance checks** |
 | 4. Asynchronous queues and real time | Outbox + RabbitMQ, a separate email worker (ack, retries, DLQ), live updates through Soketi (WebSocket) | `docs/r4-report.md`, `api-tests/r4/`, page **Queue checks** |
-| 5. Scaling and load distribution | The API as 3 copies behind nginx (round robin), 3 email workers, Redis for what the copies share; 4 hidden problems found and fixed | `docs/r5-report.md`, `api-tests/r5/`, page **Scaling checks** |
+| 5. Scaling and load distribution | The API as 3 copies behind nginx (round robin), 3 email workers, Redis for what the copies share; 5 hidden problems found and fixed | `docs/r5-report.md`, `api-tests/r5/`, page **Scaling checks** |
 
 ## Tech stack
 

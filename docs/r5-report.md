@@ -3,7 +3,8 @@
 Machine: one Windows PC, Docker Desktop. The API (`app`) runs as **3 copies**, the email worker as **3 workers**,
 behind **nginx** (the `web` container) as the load balancer. Shared by all copies: PostgreSQL (`app-db`), **Redis**
 (new in the main compose file), RabbitMQ, the inventory service, Soketi and the `uploads` volume.
-All numbers below are from 26 November 2026, measured on the same stack before and after each fix.
+All numbers below are from 26 November 2026, measured on the same stack before and after each fix (problem 5:
+3 December 2026, found by a teammate on a real start).
 
 ## How to run it
 
@@ -11,6 +12,7 @@ All numbers below are from 26 November 2026, measured on the same stack before a
 docker compose up -d                              # 3 x app, 3 x email-worker, redis, and the rest
 node api-tests/r5/proof-balance.mjs               # 500 requests spread over 3 copies; stop one in the middle
 node api-tests/r5/proof-hidden-problems.mjs       # a minute later: the outbox, a duplicate message, the login counter
+node api-tests/r5/proof-migrations.mjs            # problem 5, in a separate test project (your data is not touched)
 ```
 
 Or in the browser: log in as the admin, open **Scaling checks** (`/scaling-checks`). Commands for the demos by hand
@@ -70,6 +72,7 @@ After the fix (`node api-tests/r5/proof-balance.mjs`):
 | 2 | Order emails sent 2 or 3 times | **30 orders -> 50 messages, 50 emails**; 10 orders -> 20 messages | Each copy runs `OutboxPublisher`; all read the same new rows in the same second and publish them | `SELECT ... FOR UPDATE SKIP LOCKED` in a transaction: a copy locks the rows it takes, the others skip them. Plus, in the worker, a "sent" mark per order in Redis (`SET NX`): a duplicate is acked without sending | **30 -> 30 messages, 30 emails**; 10 -> 10. A duplicate sent on purpose: `duplicates skipped +1, emails sent +0` |
 | 3 | Login limit 15 instead of 5 | 20 wrong logins: **12 passed** before the first 429 (and one after it) | The fixed-window counter lived in each copy's memory: 5 per copy. And it counted nginx's address, not the user's | The counter moved to Redis (`INCR` + `EXPIRE`, one counter for all copies); `UseForwardedHeaders` gives the real address (nginx sets `X-Forwarded-For $remote_addr`) | 429 from the 6th try on, answered by 3 different copies |
 | 4 | A stopped copy: requests wait a minute; a copy back with a new address gets nothing | Stopping one copy: 0 failed, but **the slowest request took 60,416 ms**. A copy started again with a new address: **0 of 300** requests (150 / 0 / 150) | A stopped container's address does not answer at all; nginx waits `proxy_connect_timeout` (60 s by default). And `proxy_pass http://app:8080` resolves the name only once, at startup | `upstream` + `resolve` (DNS every 5 s), `proxy_connect_timeout 2s`, `max_fails=1 fail_timeout=10s`, `proxy_next_upstream`, and one more try for a GET that nginx answered with 502 (`@api_retry`) | 0 failed, slowest **2,019 ms**; the copy is back after **10.9 s**; with a new address: 102 / **97** / 101 |
+| 5 | Two copies apply the same migration | A database with **2 migrations missing** (from an older requirement): one copy crashed with `42P07 relation "OutboxMessages" already exists` (Docker restarted it). Forced race: **a crash in 3 of 3 rounds** | EF Core's PostgreSQL lock (`LOCK TABLE "__EFMigrationsHistory"`) lasts one transaction, and every migration is its own transaction. Between two migrations the lock is free for ~13 ms: a waiting copy takes it, reads the history and applies the second migration; the first copy then runs it again from its old list | `DatabaseMigrator.cs`: a PostgreSQL advisory lock (`pg_advisory_lock`) around the whole check-and-migrate, on one connection; after getting it, a copy checks again what is missing. No lock when nothing is missing | 0 restarts in 6 of 6 rounds (3 empty, 3 forced races): one copy applies, the others wait and find nothing left (`api-tests/r5/proof-migrations.mjs`) |
 
 Checked and fine (they are "local" too, but shared or harmless):
 
@@ -78,7 +81,6 @@ Checked and fine (they are "local" too, but shared or harmless):
 | Product images on disk | One `uploads` volume for the 3 copies (on several machines it would need shared storage: S3 / MinIO) |
 | JWT signing key | From `.env`, the same in every copy |
 | ETag (Requirement 3) | A hash of the JSON: the same data gives the same ETag on any copy |
-| EF Core migrations | EF Core 9+ locks the history table: the copies wait for each other (`No migrations were applied`) |
 | Data Protection keys | Per copy, but unused (no cookies, no antiforgery) |
 | "Redis paused" flag in ProductsService | Per copy on purpose: each copy decides for itself whether Redis answers it |
 
