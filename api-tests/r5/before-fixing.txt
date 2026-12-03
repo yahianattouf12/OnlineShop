@@ -81,3 +81,45 @@ app-2  |           SqlState: 23505
 app-3  |           SqlState: 23505
 app-2  | Unhandled exception. Shop.Api.Common.Errors.ConflictException: This email is already registered.
 app-3  | Unhandled exception. Shop.Api.Common.Errors.ConflictException: This email is already registered.
+
+
+-----------------------------------------------------------------------------------------------------
+
+(problem 5, found on a real start of the 3 copies: the database was from before Requirement 4, 2 orders migrations missing)
+
+λ: [OnlineShop] >> docker compose logs app | Select-String "Applying|42P07|Unhandled"
+
+app-2  |       Applying 2 migration(s) for OrdersDbContext: 20261117222534_AddOrdersCreatedAtIdIndex, 20261124195117_AddOrdersOutbox
+app-2  |       Applying migration '20261117222534_AddOrdersCreatedAtIdIndex'.
+app-2  |       Applying migration '20261124195117_AddOrdersOutbox'.
+app-2  |       Npgsql.PostgresException (0x80004005): 42P07: relation "OutboxMessages" already exists
+app-2  | Unhandled exception. Npgsql.PostgresException (0x80004005): 42P07: relation "OutboxMessages" already exists
+app-1  |       Applying 2 migration(s) for OrdersDbContext: 20261117222534_AddOrdersCreatedAtIdIndex, 20261124195117_AddOrdersOutbox
+app-1  |       Applying migration '20261124195117_AddOrdersOutbox'.
+
+λ: [OnlineShop] >> docker inspect -f "{{.Name}} restarts={{.RestartCount}}" onlineshop-app-1 onlineshop-app-2 onlineshop-app-3
+
+/onlineshop-app-1 restarts=0
+/onlineshop-app-2 restarts=1
+/onlineshop-app-3 restarts=0
+
+-----------------------------------------------------------------------------------------------------
+
+(problem 5, forced: the script holds the migration lock while the 3 copies start, so they queue up behind it; old DatabaseMigrator.cs)
+
+λ: [OnlineShop] >> node api-tests/r5/proof-migrations.mjs
+Building the test image (uses the Docker cache)...
+
+1. EMPTY database, 3 copies started together (1 rounds)
+   round 1   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 0 restart(s)  OK
+             applied by: app-1   waited, then nothing left: -
+
+2. OUTDATED database (2 orders migrations missing), 3 copies started together (3 rounds)
+   round 1   app-1: 0 restart(s) | app-2: 1 restart(s) (42P07 already exists) | app-3: 0 restart(s)  CRASHED
+             applied by: app-1, app-2   waited, then nothing left: -
+   round 2   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 1 restart(s) (42P07 already exists)  CRASHED
+             applied by: app-2, app-3   waited, then nothing left: -
+   round 3   app-1: 0 restart(s) | app-2: 0 restart(s) | app-3: 1 restart(s) (42P07 already exists)  CRASHED
+             applied by: app-1, app-3   waited, then nothing left: -
+
+PROOF FAILED: copies crashed while applying the same migrations at the same moment (Docker restarted them).
