@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <PackageReference Include="RabbitMQ.Client" Version="7.3.0" />
+    <!-- Requirement 6: the JSON log format (Observability/JsonLogFormatter.cs). The version the worker already uses. -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.11" />
   </ItemGroup>
 
 </Project>

@@ -9,8 +9,11 @@ using Shop.Api.Modules.Users;
 using Shop.Api.Integrations.Inventory;
 using Shop.Api.Common.Realtime;
 using Shop.Api.Common.Scaling;
+using Shop.Api.Common.Observability;
+using Prometheus;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.AddObservability(); // Requirement 6: JSON logs with the correlation ID, metrics for Prometheus
 
 // Do not tell attackers which web server we run (removes the "Server: Kestrel" header).
 builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
@@ -39,6 +42,9 @@ var app = builder.Build();
 // Requirement 5: first of all, so everything after it sees the user's real IP, and every answer says which copy made it.
 app.UseScaling();
 
+// Requirement 6: the correlation ID of this request (before anything logs), and the request metrics.
+app.UseObservability();
+
 // Before everything else, so even error responses get the security headers.
 app.UseSecurityHeaders();
 
@@ -60,5 +66,8 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+
+// Requirement 6: GET /metrics for Prometheus. Only inside the Docker network: nginx forwards /api/, not /metrics.
+app.MapMetrics();
 
 app.Run();
