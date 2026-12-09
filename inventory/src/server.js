@@ -3,6 +3,7 @@ const grpc = require('@grpc/grpc-js');
 const protoLoader = require('@grpc/proto-loader');
 const { initDatabase, closeDatabase } = require('./db');
 const inventory = require('./inventory');
+const { log, withCorrelation } = require('./log');
 
 // The same .proto file the main application uses: it is the contract between the two.
 const PROTO_PATH = path.join(__dirname, '..', '..', 'proto', 'inventory.proto');
@@ -20,13 +21,25 @@ const { InventoryService } = grpc.loadPackageDefinition(definition).inventory.v1
  */
 function handle(name, fn) {
   return (call, callback) => {
-    fn(call.request)
-      .then((reply) => callback(null, reply))
-      .catch((err) => {
-        if (err instanceof inventory.RpcError) return callback(err);
-        console.error(`${name} failed:`, err);
-        callback({ code: grpc.status.INTERNAL, message: 'Internal error in the inventory service.' });
-      });
+    // Requirement 6: the API sends the correlation ID as gRPC metadata ("x-correlation-id"). Only an ID-like value
+    // is used (letters, digits, - and _), so nobody can break the log lines through it.
+    const sent = String(call.metadata.get('x-correlation-id')[0] ?? '');
+    const correlationId = /^[A-Za-z0-9_-]{1,64}$/.test(sent) ? sent : undefined;
+    const started = process.hrtime.bigint();
+    withCorrelation(correlationId, () =>
+      fn(call.request)
+        .then((reply) => {
+          log('info', `${name} done`, { method: name, duration_ms: Number(process.hrtime.bigint() - started) / 1e6 });
+          callback(null, reply);
+        })
+        .catch((err) => {
+          if (err instanceof inventory.RpcError) {
+            log('warn', `${name} refused: ${err.message}`, { method: name, grpc_code: err.code });
+            return callback(err);
+          }
+          log('error', `${name} failed`, { method: name, error: String(err?.stack ?? err) });
+          callback({ code: grpc.status.INTERNAL, message: 'Internal error in the inventory service.' });
+        }));
   };
 }
 
@@ -45,20 +58,20 @@ async function main() {
   // Plain HTTP/2 without TLS: inside Docker only the app container talks to this service.
   server.bindAsync(address, grpc.ServerCredentials.createInsecure(), (err) => {
     if (err) {
-      console.error('Could not listen:', err);
+      log('error', 'Could not listen', { error: String(err) });
       process.exit(1);
     }
-    console.log(`Inventory gRPC service listening on ${address}`);
+    log('info', `Inventory gRPC service listening on ${address}`);
   });
 
   // "docker compose stop" sends SIGTERM: finish the calls in progress, then exit.
   process.on('SIGTERM', () => {
-    console.log('Stopping...');
+    log('info', 'Stopping...');
     server.tryShutdown(() => closeDatabase().then(() => process.exit(0)));
   });
 }
 
 main().catch((err) => {
-  console.error('Inventory service could not start:', err);
+  log('error', 'Inventory service could not start', { error: String(err?.stack ?? err) });
   process.exit(1);
 });

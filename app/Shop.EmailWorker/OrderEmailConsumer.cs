@@ -4,6 +4,7 @@ using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using Shop.Messaging;
+using Shop.Messaging.Observability;
 
 namespace Shop.EmailWorker;
 
@@ -63,6 +64,10 @@ public class OrderEmailConsumer : BackgroundService
 
     private async Task HandleAsync(IChannel channel, BasicDeliverEventArgs delivery, CancellationToken stoppingToken)
     {
+        // Requirement 6: the correlation ID that came with the message: every log line about it carries it.
+        var sent = delivery.BasicProperties.CorrelationId;
+        Correlation.Current = Correlation.IsValid(sent) ? sent : null;
+        
         OrderCreatedEvent? order = null;
         try
         {
