@@ -1,0 +1,39 @@
+# Requirement 6 demo: monitoring and fault tracking. Paste in PowerShell, from the OnlineShop folder.
+# Open first: Grafana http://localhost:3001 (admin / GRAFANA_ADMIN_PASSWORD from .env), and Mailpit http://localhost:8025 (the alert emails land there).
+
+# 0. Everything running, including prometheus, loki, alloy and grafana
+docker compose up -d
+docker compose ps
+
+# 1. The whole proof in one script (load, one request traced, no secrets, an alert on a stopped service)
+node api-tests/r6/proof-observability.mjs
+
+# 2. Load for the dashboard: 2000 requests while you watch "Requests per copy" and "p95" move
+1..2000 | ForEach-Object -Parallel { Invoke-WebRequest "http://localhost:3000/api/v1/products?page=1&pageSize=12" | Out-Null } -ThrottleLimit 10
+
+# 3. One request, followed everywhere: send your own correlation ID, then paste it in the dashboard's box at the top
+$cid = "demo$(Get-Random)"
+(Invoke-WebRequest "http://localhost:3000/api/v1/products?page=1&pageSize=1" -Headers @{ "X-Correlation-ID" = $cid }).Headers["X-Correlation-ID"]
+#    (an order from the website shows more services: F12 -> Network -> orders -> Headers -> X-Correlation-ID)
+#    The same search without Grafana:
+docker compose logs --no-log-prefix web app inventory email-worker | Select-String $cid
+
+# 4. Alert: a copy of the API stops (fires after ~40 s, email "[FIRING:1] An API copy is down")
+docker stop onlineshop-app-2
+docker start onlineshop-app-2          # a "[RESOLVED]" email follows
+
+# 5. Alerts: no worker, then the queue fills up (place orders on the website while it is stopped)
+docker compose stop email-worker
+docker compose start email-worker
+
+# 6. Alert: server errors. Stop the inventory service and place orders: they answer 503 (our fault -> 5xx)
+docker compose stop inventory
+docker compose start inventory
+
+# 7. No secrets in the logs: log in on the website, then search for your password and the token (expected: nothing)
+docker compose logs | Select-String "<your password>"
+docker compose logs | Select-String "<the last 40 characters of the token>"
+
+# 8. What Prometheus scrapes (all must be UP), and the raw numbers of one copy
+start http://localhost:9090/targets
+docker compose exec web wget -qO- http://app:8080/metrics | Select-String "http_request_duration_seconds_count" | Select-Object -First 5
