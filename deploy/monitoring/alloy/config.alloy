@@ -1,0 +1,42 @@
+// Requirement 6: Grafana Alloy collects the logs. It asks Docker for the containers of THIS compose project, reads
+// what each one writes to its console (the same lines "docker compose logs" shows), and sends them to Loki.
+// No container has to know about Loki: they only write JSON lines to their console.
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+  // Only our project's containers (not other projects that may run on the same PC).
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("COMPOSE_PROJECT")]
+  }
+}
+
+// Labels that Loki indexes: which service (app, email-worker, inventory, web, ...) and which container (copy).
+// Everything else (correlation_id, order_id, level, ...) stays inside the JSON line and is searched with "| json".
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  labels        = { project = sys.env("COMPOSE_PROJECT") }
+  forward_to    = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

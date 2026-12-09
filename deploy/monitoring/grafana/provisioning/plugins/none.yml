@@ -1,0 +1,3 @@
+# Requirement 6: no Grafana plugins are provisioned (this folder only stops a startup warning).
+apiVersion: 1
+apps: []

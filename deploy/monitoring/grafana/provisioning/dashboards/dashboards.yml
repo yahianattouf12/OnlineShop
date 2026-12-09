@@ -1,0 +1,9 @@
+# Requirement 6: load every dashboard JSON from /var/lib/grafana/dashboards (deploy/monitoring/grafana/dashboards).
+apiVersion: 1
+providers:
+  - name: onlineshop
+    folder: OnlineShop
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
