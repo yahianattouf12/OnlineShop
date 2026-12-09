@@ -24,7 +24,10 @@ public static class InventorySetup
                 // After the service goes down, gRPC waits longer and longer between reconnect attempts
                 // (up to 2 minutes by default). 5 seconds at most: when it is back, we notice quickly.
                 channel.MaxReconnectBackoff = TimeSpan.FromSeconds(5);
-            });
+            })
+            // Requirement 6: every call carries the correlation ID (CorrelationInterceptor).
+            .AddInterceptor<CorrelationInterceptor>();
+        services.AddSingleton<CorrelationInterceptor>();
 
         services.AddScoped<IInventoryService, InventoryClient>();
 

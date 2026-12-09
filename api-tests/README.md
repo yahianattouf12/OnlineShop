@@ -20,6 +20,8 @@ Ready requests that cover everything in Requirement 1, in two forms (Requirement
 | `r4/proof-worker.mjs` | Requirement 4 proof 1 (⭐): stops the email worker, places 3 orders, starts it again; all 3 emails are sent. Run: `node api-tests/r4/proof-worker.mjs` |
 | `r4/proof-realtime.mjs` | Requirement 4 proofs 2 and 3 (⭐): a new order reaches the admin at once, the admin's approval reaches the customer at once, and strangers cannot join the channels. Run: `node api-tests/r4/proof-realtime.mjs` |
 | `r4/r4-demo-commands.txt` | Requirement 4: the commands for the demos by hand (worker down, wrong mail password, RabbitMQ down, Soketi down) |
+| `r6/proof-observability.mjs` | Requirement 6 proof (⭐): load and the dashboard numbers, one order followed by its correlation ID through every service, no secrets in the logs, and an alert when an API copy is stopped. Run: `node api-tests/r6/proof-observability.mjs` |
+| `r6/r6-demo-commands.txt` | Requirement 6: the commands for the demo by hand (Grafana, the 4 alerts, the log search) |
 | `r1-r2/.env.example` | Template for `r1-r2/.env`: the admin login that the `.http` files read |
 | `r1-r2/OnlineShop-R1.postman_collection.json` | All the requests for Postman, in 6 folders, with checks |
 | `r1-r2/OnlineShop-local.postman_environment.example.json` | Template for the Postman environment: `baseUrl` and the admin login |

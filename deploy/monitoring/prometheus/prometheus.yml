@@ -1,0 +1,31 @@
+# Requirement 6: what Prometheus collects, and how often. Prometheus PULLS: every 5 seconds it asks each target
+# for GET /metrics and stores the numbers with the time (a time series database).
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  # The API. Its 3 copies have no fixed address, so Prometheus asks Docker's DNS for "app" (like nginx does) and
+  # scrapes every address it gets back: one target per copy. A stopped copy disappears from the list.
+  - job_name: api
+    dns_sd_configs:
+      - names: [app]
+        type: A
+        port: 8080
+        refresh_interval: 5s
+    metrics_path: /metrics
+
+  # RabbitMQ (the rabbitmq_prometheus plugin, port 15692). /metrics/detailed with these families gives the numbers
+  # per queue: messages ready, unacked, consumers. (The plain /metrics only has totals for the whole broker.)
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+    metrics_path: /metrics/detailed
+    params:
+      vhost: ["/"]
+      family: [queue_coarse_metrics, queue_consumer_count]
+
+  # Prometheus itself: so "is Prometheus collecting?" can be seen too.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

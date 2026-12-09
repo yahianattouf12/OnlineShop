@@ -1,0 +1,131 @@
+# Requirement 6: the alerts. Grafana checks every rule every 10 seconds; a rule that stays true for its "for" time
+# fires, and Grafana sends an email (the same SMTP server as the email worker: the Mailpit container). When it is fine again,
+# a "Resolved" email follows. Why these thresholds: see the guide (the alerts part) and docs/r6-report.md.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: team-email
+    receivers:
+      - uid: team-email
+        type: email
+        settings:
+          addresses: ${ALERT_EMAIL}
+          singleEmail: true
+
+policies:
+  - orgId: 1
+    receiver: team-email
+    group_by: [alertname]
+    group_wait: 10s        # wait a moment, so alerts that start together come in one email
+    group_interval: 1m
+    repeat_interval: 4h    # a problem that is not fixed is repeated every 4 hours, not every minute
+
+groups:
+  - orgId: 1
+    name: onlineshop
+    folder: OnlineShop
+    interval: 10s
+    rules:
+      # 1. A copy of the API stopped (or crashed and did not come back). Normal: 3 copies answer.
+      - uid: api-copy-down
+        title: An API copy is down
+        condition: C
+        for: 30s
+        noDataState: Alerting
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "Only {{ $values.A }} of 3 API copies answer Prometheus."
+          description: "Check: docker compose ps app. The other copies still serve the shop (Requirement 5), but there is no spare left."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 60, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'count(up{job="api"} == 1) or vector(0)' }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: lt, params: [3] } }]
+
+      # 2. No email worker is listening on the queue: the confirmations are not sent at all.
+      - uid: email-worker-down
+        title: No email worker is running
+        condition: C
+        for: 30s
+        noDataState: Alerting
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "email.order-created has {{ $values.A }} consumers."
+          description: "Orders still work, their emails wait in RabbitMQ. Check: docker compose ps email-worker."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 60, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'max(rabbitmq_detailed_queue_consumers{queue="email.order-created"}) or vector(0)' }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: lt, params: [1] } }]
+
+      # 3. The queue fills up: messages arrive faster than the workers send them. Normal: 0 to a few.
+      - uid: queue-filling
+        title: The email queue is filling up
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $values.A }} order emails have been waiting in email.order-created for over a minute."
+          description: "The workers do not keep up (stopped, or the mail service is slow or refusing). Customers wait for their confirmation."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 60, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, instant: true, expr: 'max(rabbitmq_detailed_queue_messages_ready{queue="email.order-created"}) or vector(0)' }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [20] } }]
+
+      # 4. Server errors rise: more than 5% of the requests of the last 2 minutes answered 5xx.
+      #    Only with real traffic (over 0.2 requests per second): 1 error out of 3 requests is not an incident.
+      - uid: high-error-rate
+        title: Server errors above 5%
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ humanizePercentage $values.A.Value }} of the API requests failed with 5xx (last 2 minutes)."
+          description: "Look at the dashboard panel Errors, then search the logs: {service=\"app\"} | json | level=\"error\"."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 120, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                (sum(rate(http_request_duration_seconds_count{job="api",code=~"5.."}[2m])) or vector(0))
+                / sum(rate(http_request_duration_seconds_count{job="api"}[2m]))
+                and sum(rate(http_request_duration_seconds_count{job="api"}[2m])) > 0.2
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0.05] } }]

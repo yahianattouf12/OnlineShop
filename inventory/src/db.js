@@ -1,4 +1,5 @@
 const { Sequelize } = require('sequelize');
+const { log } = require('./log');
 const { defineModels } = require('./models');
 const { migrate } = require('./migrate');
 
@@ -16,7 +17,7 @@ async function initDatabase() {
       break;
     } catch (err) {
       if (attempt >= 30) throw err;
-      console.log(`Database not ready (${err.message}), trying again in 2 s...`);
+      log('warn', `Database not ready (${err.message}), trying again in 2 s...`);
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   }

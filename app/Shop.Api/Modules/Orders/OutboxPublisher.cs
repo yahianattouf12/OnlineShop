@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using Shop.Messaging;
+using Shop.Messaging.Observability;
 
 namespace Shop.Api.Modules.Orders;
 
@@ -91,12 +92,16 @@ public class OutboxPublisher : BackgroundService
         var channel = await GetChannelAsync(ct);
         foreach (var message in messages)
         {
+            // Requirement 6: the correlation ID of the request that placed the order (saved in the event). It goes
+            // on the RabbitMQ message (CorrelationId, a standard property) and on this log line.
+            Correlation.Current = CorrelationIdOf(message.Payload);
             var properties = new BasicProperties
             {
                 Persistent = true, // RabbitMQ writes it to disk: it survives a RabbitMQ restart
                 MessageId = message.Id.ToString(),
                 Type = message.Type,
                 ContentType = "application/json",
+                CorrelationId = Correlation.Current,
             };
 
             // Publisher confirms are on (see GetChannelAsync), so this waits until RabbitMQ has the message,
@@ -110,6 +115,8 @@ public class OutboxPublisher : BackgroundService
             await db.SaveChangesAsync(ct);
             _logger.LogInformation("Published {Type} {MessageId} to RabbitMQ", message.Type, message.Id);
         }
+
+        Correlation.Current = null; // the next batch's lines belong to no request
 
         // Only now the other copies can see these rows again (already marked as published).
         await transaction.CommitAsync(ct);
@@ -146,6 +153,22 @@ public class OutboxPublisher : BackgroundService
         {
             _channel = null;
             _connection = null;
+        }
+    }
+
+    /// <summary>The "correlationId" field of an event's JSON, if it has a valid one.</summary>
+    private static string? CorrelationIdOf(string payload)
+    {
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(payload);
+            return json.RootElement.TryGetProperty("correlationId", out var id) && Correlation.IsValid(id.GetString())
+                ? id.GetString()
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null; // e.g. the broken test message of the Queue checks page
         }
     }
 }

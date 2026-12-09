@@ -1,0 +1,17 @@
+# Requirement 6: Grafana's data sources, created at startup (nothing to click by hand). The fixed uids are what the
+# dashboard and the alert rules point to.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 5s     # the scrape interval: Grafana's $__rate_interval is computed from it
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100

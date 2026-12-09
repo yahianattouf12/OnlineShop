@@ -1,4 +1,5 @@
 const grpc = require('@grpc/grpc-js');
+const { log } = require('./log');
 const { fn } = require('sequelize');
 const { sequelize, Stock, Reservation, ReservationItem } = require('./db');
 
@@ -96,12 +97,12 @@ async function reserve(request) {
       if (shortages.length > 0) throw new StockShortageError(shortages);
 
       await ReservationItem.bulkCreate(items.map((item) => ({ orderId, ...item })), { transaction });
-      console.log(`Reserve ${orderId}: reserved ${items.length} product(s)`);
+      log('info', `Reserve ${orderId}: reserved ${items.length} product(s)`, { order_id: orderId });
       return { reserved: true, shortages: [] };
     });
   } catch (error) {
     if (!(error instanceof StockShortageError)) throw error;
-    console.log(`Reserve ${orderId}: rejected, not enough stock for ${error.shortages.length} product(s)`);
+    log('info', `Reserve ${orderId}: rejected, not enough stock for ${error.shortages.length} product(s)`, { order_id: orderId });
     return { reserved: false, shortages: error.shortages };
   }
 }
@@ -121,7 +122,7 @@ async function release(request) {
       lock: true,
     });
     if (created) {
-      console.log(`Release ${orderId}: nothing was reserved`);
+      log('info', `Release ${orderId}: nothing was reserved`, { order_id: orderId });
       return { released: false };
     }
     if (reservation.status === 'RELEASED') {
@@ -138,7 +139,7 @@ async function release(request) {
 
     await reservation.update({ status: 'RELEASED', releasedAt: fn('now') }, { transaction });
 
-    console.log(`Release ${orderId}: gave back ${items.length} product(s)`);
+    log('info', `Release ${orderId}: gave back ${items.length} product(s)`, { order_id: orderId });
     return { released: true };
   });
 }
@@ -155,7 +156,7 @@ async function setStock(request) {
     updatedAt: fn('now'),
   }, { fields: ['quantity', 'updatedAt'] });
 
-  console.log(`SetStock ${productId}: ${stock.quantity}`);
+  log('info', `SetStock ${productId}: ${stock.quantity}`, { product_id: productId });
   return { product_id: productId, available: stock.quantity };
 }
 

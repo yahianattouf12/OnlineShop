@@ -13,6 +13,7 @@ and next scaling and monitoring.
 | 3. Performance and caching | Indexes and paging fixes, Redis cache for products, ETag, a read replica | `docs/r3-report.md`, `docs/r3-results/`, `api-tests/r3/`, page **Performance checks** |
 | 4. Asynchronous queues and real time | Outbox + RabbitMQ, a separate email worker (ack, retries, DLQ), live updates through Soketi (WebSocket) | `docs/r4-report.md`, `api-tests/r4/`, page **Queue checks** |
 | 5. Scaling and load distribution | The API as 3 copies behind nginx (round robin), 3 email workers, Redis for what the copies share; 5 hidden problems found and fixed | `docs/r5-report.md`, `api-tests/r5/`, page **Scaling checks** |
+| 6. Monitoring and fault tracking | Prometheus + Grafana (one dashboard, 4 alert rules by email), JSON logs in Loki (Alloy), one correlation ID through nginx, the API, gRPC, RabbitMQ and the worker; no secrets in the logs | `docs/r6-report.md`, `api-tests/r6/`, Grafana http://localhost:3001 |
 
 ## Tech stack
 
@@ -26,6 +27,7 @@ and next scaling and monitoring.
 | Message broker (Requirement 4) | RabbitMQ 4.1 with the management UI |
 | Email worker (Requirement 4) | .NET worker service, MailKit (SMTP, e.g. Mailtrap) |
 | Live updates (Requirement 4) | Soketi (Pusher protocol over WebSocket) + pusher-js |
+| Monitoring (Requirement 6) | Prometheus 3.16 (metrics, prometheus-net), Loki 3.7 + Grafana Alloy (logs), Grafana 13.3 (dashboard and alerts) |
 | API docs | OpenAPI + Swagger UI |
 
 ## Project structure
@@ -47,8 +49,8 @@ web/                       the website (see web/README.md)
 inventory/                 inventory service (Requirement 2)
 proto/                     gRPC contract shared by both services (Requirement 2)
 api-tests/                 ready API requests and proof scripts, one folder per requirement (see api-tests/README.md)
-deploy/                    config files mounted into containers (PostgreSQL replica, RabbitMQ)
-docs/                      reports with measured results (r3, r4, r5) and the raw load-test results (r3-results/)
+deploy/                    config files mounted into containers (PostgreSQL replica, RabbitMQ, monitoring/)
+docs/                      reports with measured results (r3 to r6) and the raw load-test results (r3-results/)
 seed/                      demo catalog: products.json, images/, seed.mjs, and the Requirement 3 data scripts
 docker-compose.yml         everything; docker-compose.cache.yml and docker-compose.replica.yml add Requirement 3 parts
 ```
@@ -69,13 +71,15 @@ docker compose up --build
 - Swagger UI: http://localhost:8080/swagger
 - RabbitMQ management UI: http://localhost:15672 (the `RABBITMQ_USER` / `RABBITMQ_PASSWORD` from `.env`)
 - Containers: `web` (nginx: the website, the load balancer for `/api/`, and `/app/` to Soketi), `app` as **3 copies** + `app-db`,
-  `inventory` + `inventory-db`, `rabbitmq`, `email-worker` as **3 workers**, `redis`, `soketi`, `mailpit`
+  `inventory` + `inventory-db`, `rabbitmq`, `email-worker` as **3 workers**, `redis`, `soketi`, `mailpit`,
+  and for monitoring `prometheus`, `loki`, `alloy`, `grafana`
 - Port 8080 is nginx too (so old scripts and Swagger keep working); the API itself has no port of its own
-- Emails (order confirmations) go to Mailpit, a test mail server: see them at http://localhost:8025
+- Grafana: http://localhost:3001 (admin / `GRAFANA_ADMIN_PASSWORD` from `.env`): the dashboard "OnlineShop: is the system OK?", the log search (Explore -> Loki) and the alerts. Prometheus: http://localhost:9090
+- Emails (order confirmations and the monitoring alerts) go to Mailpit, a test mail server: see them at http://localhost:8025
 - The app never reads the inventory database: it only talks to the inventory service over gRPC (contract: `proto/inventory.proto`)
 - Tables are created automatically on startup, and the admin account comes from `ADMIN_EMAIL` / `ADMIN_PASSWORD`
 - Product images are kept in the `uploads` volume, so they survive restarts
-- Secrets (database, JWT, admin, RabbitMQ, SMTP, Soketi) are only in `.env`, which git ignores; `.env.example` lists them all
+- Secrets (database, JWT, admin, RabbitMQ, SMTP, Soketi, Grafana) are only in `.env`, which git ignores; `.env.example` lists them all
 
 **Demo products (optional):** fill an empty shop with 12 products and their images, added through the API as the admin:
 

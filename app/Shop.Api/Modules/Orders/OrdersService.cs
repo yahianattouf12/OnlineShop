@@ -8,6 +8,7 @@ using Shop.Api.Modules.Orders.Dtos;
 using Shop.Api.Modules.Products.Contracts;
 using Shop.Api.Integrations.Inventory;
 using Shop.Messaging;
+using Shop.Messaging.Observability;
 
 namespace Shop.Api.Modules.Orders;
 
@@ -106,7 +107,9 @@ public class OrdersService
             email,
             order.TotalAmount,
             order.Items.Select(i => new OrderCreatedItem(i.ProductName, i.Quantity, i.UnitPrice)).ToList(),
-            now)));
+            now,
+            Correlation.Current))); // Requirement 6: the worker's log lines get the same correlation ID
+
         try
         {
             await _db.SaveChangesAsync(ct);

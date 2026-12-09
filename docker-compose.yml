@@ -191,7 +191,72 @@ services:
       timeout: 2s
       retries: 10
 
+  # ---------- Requirement 6: monitoring ----------
+  # Prometheus collects the numbers (metrics) every 5 s: from the 3 API copies (/metrics) and from RabbitMQ.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d     # keep one week of numbers (enough for the demo, small on disk)
+    volumes:
+      - ./deploy/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"   # http://localhost:9090 (only from this PC)
+    restart: unless-stopped
 
+  # Loki stores the log lines (like Prometheus, but for text). Its built-in single-machine settings are enough.
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - loki-data:/loki
+    restart: unless-stopped
+
+  # Alloy reads every container's console (through Docker) and sends the lines to Loki. The services themselves
+  # only write JSON to their console; they do not know Loki exists.
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data"]
+    environment:
+      COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-onlineshop}   # only this project's containers
+    volumes:
+      - ./deploy/monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # to list the containers and read their logs (read-only)
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  # Grafana: the dashboard, the log search and the alerts, in one place. Everything is created at startup from
+  # deploy/monitoring/grafana (data sources, the dashboard, the alert rules and where alerts go).
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"   # no usage reports sent out
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/onlineshop.json
+      # The alert emails go through the same mail server as the order emails (the Mailpit container), only from .env.
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: ${SMTP_HOST}:${SMTP_PORT:-587}
+      GF_SMTP_USER: ${SMTP_USERNAME:-}
+      GF_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      # Only an address here (SMTP_FROM is "Name <address>", which Grafana refuses at startup).
+      GF_SMTP_FROM_ADDRESS: ${ALERT_FROM:-alerts@onlineshop.test}
+      GF_SMTP_FROM_NAME: OnlineShop alerts
+      ALERT_EMAIL: ${ALERT_EMAIL:-team@onlineshop.local}   # who gets the alerts (read by alerts.yml)
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3001:3000"   # http://localhost:3001 (3000 is the shop)
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
 
   # Optional: adds the demo catalog (12 products with images) through the API.
   # Not started by "docker compose up"; run it with:  docker compose --profile seed run --rm seed
@@ -215,3 +280,6 @@ volumes:
   inventory-db-data:
   rabbitmq-data:
   redis-data:
+  prometheus-data:
+  loki-data:
+  grafana-data:

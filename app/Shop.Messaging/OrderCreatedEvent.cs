@@ -13,7 +13,10 @@ public record OrderCreatedEvent(
     string CustomerEmail,
     decimal TotalAmount,
     IReadOnlyList<OrderCreatedItem> Items,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    // Requirement 6: the correlation ID of the request that placed the order, so the worker's log lines have it too.
+    // Optional: messages from before Requirement 6 do not have it.
+    string? CorrelationId = null);
 
 public record OrderCreatedItem(string ProductName, int Quantity, decimal UnitPrice);
 
